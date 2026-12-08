@@ -6,7 +6,7 @@
 
 import Hls from 'hls.js';
 import { fetchPlaybackAccessToken } from '../api/twitch_gql';
-import { fetchLiveManifest } from '../api/reyohoho_proxy';
+import { fetchLiveManifest, fetchCleanBackupMediaPlaylist } from '../api/reyohoho_proxy';
 import { createManifestBlobUrl, patchMediaCodecs, isHevcCodec } from './codecs';
 import { createAdBlockPlaylistLoader } from './adblock_loader';
 import { getStoredToken } from '../api/twitch_auth';
@@ -99,7 +99,14 @@ export class TvPlayer {
     this.isStatsVisible = false;
     this.isQualityDialogVisible = false;
     this.lastUsedProxy = '';
-    this.adBlockLoader = createAdBlockPlaylistLoader();
+    this.adBlockLoader = createAdBlockPlaylistLoader({
+      getStreamContext: () => ({
+        channel: this.currentChannel,
+        levels: this.hls ? this.hls.levels : []
+      }),
+      fetchBackupPlaylist: fetchCleanBackupMediaPlaylist,
+      onHevcAdBreak: () => this._fallbackToStableQuality()
+    });
 
     // Apply global webOS MSE & codec patches immediately
     patchMediaCodecs();
@@ -667,8 +674,10 @@ export class TvPlayer {
       const { sig, token } = await fetchPlaybackAccessToken(this.currentChannel, authToken);
       if (sessionId !== this.playSessionId || !this.isOpen()) return;
 
-      // 2. Fetch live master playlist via ReYohoho proxy
-      const { manifest, serverUrl } = await fetchLiveManifest(this.currentChannel, sig, token);
+      // 2. Fetch live master playlist via ReYohoho / Ad-Free proxy
+      const { manifest, serverUrl } = await fetchLiveManifest(this.currentChannel, sig, token, {
+        preferredQuality: getPreferredQuality()
+      });
       if (sessionId !== this.playSessionId || !this.isOpen()) return;
 
       this.lastUsedProxy = serverUrl;

@@ -156,6 +156,80 @@ await test('adblock_loader: strips cue-out ads, ad maps, adjusts MEDIA-SEQUENCE,
   assert.equal(beaconCalls.length, 1, 'Repeated polls for same adId must not re-fire beacon');
 });
 
+await test('adblock_loader: swaps AVC all-ad pod for clean backup, steps down HEVC, and clears channel cache', async () => {
+  class DummyLoader {
+    constructor() { this.aborted = false; }
+    abort() { this.aborted = true; }
+    load(ctx, cfg, cb) { this._cb = cb; }
+  }
+  const adblock = loadModule(
+    'src/player/adblock_loader.js',
+    { 'hls.js': { DefaultConfig: { loader: DummyLoader } } },
+    { fetch: async () => ({ ok: true }) }
+  );
+
+  let currentCtx = {
+    channel: 'nybergdm',
+    levels: [
+      { height: 1080, frameRate: 30, videoCodec: 'avc1.640028', uri: 'https://proxy/1080.m3u8' },
+      { height: 1440, frameRate: 60, videoCodec: 'hvc1.1.6.L150.B0', uri: 'https://proxy/1440.m3u8' }
+    ]
+  };
+  let backupRequested = null;
+  let hevcFallbacks = 0;
+
+  const LoaderClass = adblock.createAdBlockPlaylistLoader({
+    getStreamContext: () => currentCtx,
+    fetchBackupPlaylist: async (ch, h, fps) => {
+      backupRequested = { ch, h, fps };
+      return [
+        '#EXTM3U',
+        '#EXT-X-MEDIA-SEQUENCE:200',
+        '#EXTINF:2.000,live',
+        'https://luminous-cdn.example/200.ts'
+      ].join('\n');
+    },
+    onHevcAdBreak: () => { hevcFallbacks++; }
+  });
+
+  const allAdPoll = [
+    '#EXTM3U',
+    '#EXT-X-TARGETDURATION:2',
+    '#EXT-X-MEDIA-SEQUENCE:200',
+    '#EXT-X-DATERANGE:ID="stitched-ad-99",CLASS="twitch-stitched-ad"',
+    '#EXT-X-CUE-OUT:30.000',
+    '#EXTINF:2.000,Amazon|stitched',
+    'https://ad.example/slate1.ts'
+  ].join('\n');
+
+  // 1. AVC 1080p all-ad pod asynchronously resolves clean Luminous backup
+  const loader1 = new LoaderClass({});
+  let delivered1 = null;
+  loader1.load({ type: 'level', level: 0, url: 'https://proxy/1080.m3u8' }, {}, {
+    onSuccess: (res) => { delivered1 = res.data; }
+  });
+  loader1._cb.onSuccess({ data: allAdPoll }, {}, {}, {});
+  await new Promise(r => setTimeout(r, 15));
+  assert.deepEqual(backupRequested, { ch: 'nybergdm', h: 1080, fps: 30 });
+  assert(delivered1.includes('luminous-cdn.example/200.ts'), 'AVC all-ad pod must seamlessly swap to clean backup');
+  assert(!delivered1.includes('slate1.ts'), 'Commercial break slate must never reach Hls.js');
+
+  // 2. Switching channel must invalidate recoveryCache.lastCleanText from nybergdm
+  currentCtx = {
+    channel: 'other1440',
+    levels: currentCtx.levels
+  };
+  const loader2 = new LoaderClass({});
+  let delivered2 = null;
+  loader2.load({ type: 'level', level: 1, url: 'https://proxy/1440.m3u8' }, {}, {
+    onSuccess: (res) => { delivered2 = res.data; }
+  });
+  loader2._cb.onSuccess({ data: allAdPoll }, {}, {}, {});
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(hevcFallbacks, 1, 'HEVC level hitting full ad pod must trigger onHevcAdBreak instead of mixing AVC');
+  assert(!delivered2.includes('luminous-cdn.example'), 'Channel change must clear prior channel recovery cache');
+});
+
 await test('adblock_loader: never returns empty playlist when liveFound === 0', () => {
   class DummyLoader {}
   const adblock = loadModule(
@@ -236,24 +310,51 @@ await test('twitch_gql: searchChannels sorts live streams ahead of offline chann
   assert.equal(res[1].isLive, false);
 });
 
-await test('reyohoho_proxy: fetchLiveManifest omits user auth parameter and migrates outdated urls', async () => {
-  let requestedUrl = '';
+await test('reyohoho_proxy: routes 1080p-only channels to ad-free Luminous while preserving 1440p HEVC on ReYohoho', async () => {
+  const requestedUrls = [];
   const store = { twitch_native_proxy_server: 'https://usher.ttvnw.net/' };
-  const proxy = loadModule('src/api/reyohoho_proxy.js', {}, {
+  const makeProxy = (usherManifest, directManifest) => loadModule('src/api/reyohoho_proxy.js', {}, {
     localStorage: {
       getItem: (k) => store[k] || null,
       setItem: (k, v) => { store[k] = v; }
     },
     AbortController: class { constructor() { this.signal = {}; } abort() {} },
     fetch: async (url) => {
-      requestedUrl = url;
-      return { ok: true, text: async () => '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nhttps://edge.ttvnw.net/a.m3u8' };
+      requestedUrls.push(url);
+      if (url.includes('luminous.dev') || url.includes('cdn-perfprod.com')) {
+        if (!directManifest) return { ok: false, status: 503, text: async () => '' };
+        return { ok: true, text: async () => directManifest };
+      }
+      if (url.includes('1080-clean-media.m3u8')) {
+        return { ok: true, text: async () => '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:55\n#EXTINF:2.000,live\nhttps://edge.ttvnw.net/55.ts' };
+      }
+      return { ok: true, text: async () => usherManifest };
     }
   });
 
-  const res = await proxy.fetchLiveManifest('pgl', 'sig', 'tok');
-  assert(!requestedUrl.includes('auth='), 'usher request must never include user auth parameter');
-  assert(res.serverUrl.includes('proxy4.rte.net.ru'), 'Should auto-migrate outdated proxy URL to proxy4');
+  // 1. Outdated proxy URL migration & no auth= even if Luminous is unavailable; keeps proxy4 when 1440p HEVC present
+  const manifest1440 = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=9800000,RESOLUTION=2560x1440,CODECS="hev1.1.6.L150.90,mp4a.40.2",FRAME-RATE=60.000\nhttps://edge.ttvnw.net/1440.m3u8';
+  const manifest1080Luminous = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=6100000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2",FRAME-RATE=30.000\nhttps://edge.ttvnw.net/1080-clean-media.m3u8';
+  const proxy1440 = makeProxy(manifest1440, manifest1080Luminous);
+
+  const res1440 = await proxy1440.fetchLiveManifest('pgl', 'sig', 'tok', { preferredQuality: 'max' });
+  const usherCalls = requestedUrls.filter(u => u.includes('usher.ttvnw.net'));
+  assert(usherCalls.length > 0 && usherCalls.every(u => !u.includes('auth=')), 'usher requests must never include user auth parameter');
+  assert(res1440.serverUrl.includes('proxy4.rte.net.ru'), '1440p HEVC stream must stay on proxy4 and migrate outdated server');
+
+  // 2. Pure 1080p stream (e.g. nybergdm) in 'max' mode must switch seamlessly to ad-free Luminous EU
+  const manifest1080Only = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=6100000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2",FRAME-RATE=30.000\nhttps://de-usher.ttvnw.net/1080.m3u8';
+  const proxyNyberg = makeProxy(manifest1080Only, manifest1080Luminous);
+  const resNyberg = await proxyNyberg.fetchLiveManifest('nybergdm', 'sig', 'tok', { preferredQuality: 'max' });
+  assert(resNyberg.serverUrl.includes('eu.luminous.dev'), '1080p-only channel must use ad-free Luminous EU instead of DE/FI proxy');
+
+  // 3. Explicit 1080p preference uses Luminous directly without waiting on usher
+  const res1080Pref = await proxyNyberg.fetchLiveManifest('pgl', 'sig', 'tok', { preferredQuality: '1080p' });
+  assert(res1080Pref.serverUrl.includes('eu.luminous.dev'));
+
+  // 4. Backup media playlist resolver picks clean matching resolution
+  const backupMedia = await proxyNyberg.fetchCleanBackupMediaPlaylist('nybergdm', 1080, 30);
+  assert(backupMedia && backupMedia.includes('https://edge.ttvnw.net/55.ts'), 'fetchCleanBackupMediaPlaylist should return clean live TS segments');
 });
 
 // 4. tv_player.js tests
@@ -296,7 +397,10 @@ await test('tv_player: selects optimal resolution (1440p max / 1080p60 > 1080p30
   const playerMod = loadModule('src/player/tv_player.js', {
     'hls.js': FakeHls,
     'src/api/twitch_gql.js': { fetchPlaybackAccessToken: async () => ({ sig: 's', token: 't' }) },
-    'src/api/reyohoho_proxy.js': { fetchLiveManifest: async () => ({ manifest: '#EXTM3U', serverUrl: 'https://proxy4.rte.net.ru/' }) },
+    'src/api/reyohoho_proxy.js': {
+      fetchLiveManifest: async () => ({ manifest: '#EXTM3U', serverUrl: 'https://proxy4.rte.net.ru/' }),
+      fetchCleanBackupMediaPlaylist: async () => null
+    },
     'src/api/twitch_auth.js': { getStoredToken: () => null }
   }, {
     document: doc,
@@ -374,7 +478,10 @@ await test('tv_player: playStream aborts offline channel and stale closed sessio
   const playerMod = loadModule('src/player/tv_player.js', {
     'hls.js': FakeHls,
     'src/api/twitch_gql.js': { fetchPlaybackAccessToken: async () => ({ sig: 's', token: 't' }) },
-    'src/api/reyohoho_proxy.js': { fetchLiveManifest: () => manifestPromise },
+    'src/api/reyohoho_proxy.js': {
+      fetchLiveManifest: () => manifestPromise,
+      fetchCleanBackupMediaPlaylist: async () => null
+    },
     'src/api/twitch_auth.js': { getStoredToken: () => null }
   }, {
     document: doc,

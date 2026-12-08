@@ -1,14 +1,14 @@
 {
   "id": "tv.twitch.neo",
-  "version": "1.0.17",
+  "version": "1.0.18",
   "type": "web",
   "title": "Twitch Neo",
   "appDescription": "Next-generation lightweight Twitch client for LG webOS TVs with 1440p60 and ad-free playback",
   "iconUri": "icon.png",
   "sourceUrl": "https://github.com/Bernathhh/twitch-neo",
   "rootRequired": false,
-  "ipkUrl": "tv.twitch.neo_1.0.17_all.ipk",
+  "ipkUrl": "tv.twitch.neo_1.0.18_all.ipk",
   "ipkHash": {
-    "sha256": "4a21339dd11fe606c93c405c0d6aa57185c968e2195e24d2df6d1eecede03292"
+    "sha256": "845f86f56d3a9ededb18286fa9bbd0a622a919b12414ae270386f21958e990ef"
   }
 }

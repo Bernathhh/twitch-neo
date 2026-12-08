@@ -3,12 +3,16 @@
  * Strips SSAI stitched ads and Commercial Break slates from Twitch HLS media playlists
  */
 import Hls from 'hls.js';
+import { isHevcCodec } from './codecs';
 
 const AD_SIGNIFIERS = [
   'stitched-ad',
   'EXT-X-CUE-OUT',
   'twitch-stitched',
-  'EXT-X-DATERANGE:CLASS="twitch-maf-ad"'
+  'twitch-maf-ad',
+  'X-TV-TWITCH-AD-',
+  ',Amazon',
+  '|Amazon'
 ];
 
 function sendAdCompletionBeacon(dateRangeLine, sentBeacons) {
@@ -46,9 +50,13 @@ function sendAdCompletionBeacon(dateRangeLine, sentBeacons) {
   } catch (e) {}
 }
 
-export function filterAdMediaPlaylist(text, recoveryCache) {
-  if (!text || typeof text !== 'string') return text;
-  if (text.includes('#EXT-X-STREAM-INF:')) return text; // Pass master manifests unchanged
+export function analyzeAndFilterMediaPlaylist(text, recoveryCache) {
+  if (!text || typeof text !== 'string') {
+    return { text, hasAdMarkers: false, liveFound: 0, needsBackup: false };
+  }
+  if (text.includes('#EXT-X-STREAM-INF:')) {
+    return { text, hasAdMarkers: false, liveFound: 0, needsBackup: false }; // Pass master manifests unchanged
+  }
 
   let hasAdMarkers = false;
   for (let s = 0; s < AD_SIGNIFIERS.length; s++) {
@@ -58,7 +66,7 @@ export function filterAdMediaPlaylist(text, recoveryCache) {
     }
   }
 
-  const lines = text.split('\n');
+  const lines = text.split(/\r?\n/);
 
   if (!hasAdMarkers) {
     let hasLive = false;
@@ -72,7 +80,7 @@ export function filterAdMediaPlaylist(text, recoveryCache) {
       recoveryCache.lastCleanText = text;
       recoveryCache.lastCleanTime = Date.now();
     }
-    return text;
+    return { text, hasAdMarkers: false, liveFound: hasLive ? 1 : 0, needsBackup: false };
   }
 
   // Ad detected: strip ad segments, ad init maps, orphaned program-date-time & ad tags
@@ -109,7 +117,13 @@ export function filterAdMediaPlaylist(text, recoveryCache) {
     }
 
     // Skip ad DATERANGE & notify Twitch ad completed once per adId
-    if (line.startsWith('#EXT-X-DATERANGE:') && (line.includes('stitched') || line.includes('twitch-maf') || line.includes('ad'))) {
+    if (line.startsWith('#EXT-X-DATERANGE:') && (
+      line.includes('stitched') ||
+      line.includes('twitch-maf') ||
+      line.includes('X-TV-TWITCH-AD') ||
+      line.includes('CLASS="twitch-ad') ||
+      /\bad\b/i.test(line)
+    )) {
       sendAdCompletionBeacon(line, sentBeacons);
       continue;
     }
@@ -183,36 +197,136 @@ export function filterAdMediaPlaylist(text, recoveryCache) {
       recoveryCache.lastCleanText = cleanText;
       recoveryCache.lastCleanTime = Date.now();
     }
-    return cleanText;
+    return { text: cleanText, hasAdMarkers: true, liveFound, needsBackup: false };
   }
 
   // If ALL segments in this poll were ad segments:
   // Never return an empty playlist (cleanLines without segments causes fatal LEVEL_EMPTY_ERROR).
-  // Allow bridging 1 poll cycle (< 3500ms) if recent, otherwise return text to keep player alive.
-  if (recoveryCache && recoveryCache.lastCleanText && (Date.now() - recoveryCache.lastCleanTime < 3500)) {
-    return recoveryCache.lastCleanText;
-  }
+  // Flag needsBackup so AdBlockPlaylistLoader can seamlessly swap in an ad-free Luminous/PerfProd playlist.
+  const fallbackText = (recoveryCache && recoveryCache.lastCleanText && (Date.now() - recoveryCache.lastCleanTime < 3500))
+    ? recoveryCache.lastCleanText
+    : text;
 
-  return text;
+  return { text: fallbackText, hasAdMarkers: true, liveFound: 0, needsBackup: true };
 }
 
-export function createAdBlockPlaylistLoader() {
+export function filterAdMediaPlaylist(text, recoveryCache) {
+  return analyzeAndFilterMediaPlaylist(text, recoveryCache).text;
+}
+
+function findActiveLevel(streamCtx, context) {
+  if (!streamCtx || !Array.isArray(streamCtx.levels) || !context) return null;
+  if (typeof context.level === 'number' && streamCtx.levels[context.level]) {
+    return streamCtx.levels[context.level];
+  }
+  if (context.url) {
+    return streamCtx.levels.find((lvl) => {
+      if (!lvl) return false;
+      if (lvl.uri === context.url) return true;
+      if (Array.isArray(lvl.url)) return lvl.url.includes(context.url);
+      return lvl.url === context.url;
+    }) || null;
+  }
+  return null;
+}
+
+export function createAdBlockPlaylistLoader(options = {}) {
+  const { getStreamContext, fetchBackupPlaylist, onHevcAdBreak } = options;
   const recoveryCache = {
+    lastChannel: '',
     lastCleanText: '',
     lastCleanTime: 0,
-    sentBeacons: new Set()
+    sentBeacons: new Set(),
+    lastHevcFallbackTime: 0
   };
 
   return class AdBlockPlaylistLoader extends Hls.DefaultConfig.loader {
     constructor(config) {
       super(config);
       const origLoad = this.load.bind(this);
+      const origAbort = typeof this.abort === 'function' ? this.abort.bind(this) : null;
+      let loaderAborted = false;
+
+      if (origAbort) {
+        this.abort = (...args) => {
+          loaderAborted = true;
+          return origAbort(...args);
+        };
+      }
+
       this.load = (context, cfg, callbacks) => {
+        loaderAborted = false;
         const origSuccess = callbacks.onSuccess;
         callbacks.onSuccess = (response, stats, ctx, networkDetails) => {
-          if (response && typeof response.data === 'string' && response.data.includes('#EXTM3U')) {
-            response.data = filterAdMediaPlaylist(response.data, recoveryCache);
+          if (!response || typeof response.data !== 'string' || !response.data.includes('#EXTM3U')) {
+            origSuccess(response, stats, ctx, networkDetails);
+            return;
           }
+
+          const streamCtx = getStreamContext ? getStreamContext() : null;
+          if (streamCtx && streamCtx.channel && recoveryCache.lastChannel !== streamCtx.channel) {
+            recoveryCache.lastChannel = streamCtx.channel;
+            recoveryCache.lastCleanText = '';
+            recoveryCache.lastCleanTime = 0;
+            recoveryCache.lastHevcFallbackTime = 0;
+          }
+
+          const result = analyzeAndFilterMediaPlaylist(response.data, recoveryCache);
+          if (!result.needsBackup) {
+            response.data = result.text;
+            origSuccess(response, stats, ctx, networkDetails);
+            return;
+          }
+
+          const activeLevel = findActiveLevel(streamCtx, context);
+          const lvlCodecs = activeLevel ? (activeLevel.videoCodec || activeLevel.codecs || '') : '';
+          const isHevc = activeLevel
+            ? (isHevcCodec(lvlCodecs) || (activeLevel.height && activeLevel.height >= 1440))
+            : false;
+
+          if (isHevc) {
+            response.data = result.text;
+            const now = Date.now();
+            if (onHevcAdBreak && (now - recoveryCache.lastHevcFallbackTime > 4000)) {
+              recoveryCache.lastHevcFallbackTime = now;
+              console.warn('[AdBlock] Ad pod hit on HEVC level; stepping down to AVC for clean backup...');
+              Promise.resolve().then(() => {
+                if (!loaderAborted) onHevcAdBreak();
+              });
+            }
+            origSuccess(response, stats, ctx, networkDetails);
+            return;
+          }
+
+          if (fetchBackupPlaylist && streamCtx && streamCtx.channel) {
+            const targetHeight = (activeLevel && activeLevel.height) || 1080;
+            const targetFps = (activeLevel && activeLevel.frameRate) ? Math.round(activeLevel.frameRate) : 60;
+
+            fetchBackupPlaylist(streamCtx.channel, targetHeight, targetFps)
+              .then((backupText) => {
+                if (loaderAborted) return;
+                if (backupText && backupText.includes('#EXTM3U')) {
+                  const backupResult = analyzeAndFilterMediaPlaylist(backupText, recoveryCache);
+                  if (!backupResult.needsBackup) {
+                    response.data = backupResult.text;
+                    recoveryCache.lastCleanText = backupResult.text;
+                    recoveryCache.lastCleanTime = Date.now();
+                    origSuccess(response, stats, ctx, networkDetails);
+                    return;
+                  }
+                }
+                response.data = result.text;
+                origSuccess(response, stats, ctx, networkDetails);
+              })
+              .catch(() => {
+                if (loaderAborted) return;
+                response.data = result.text;
+                origSuccess(response, stats, ctx, networkDetails);
+              });
+            return;
+          }
+
+          response.data = result.text;
           origSuccess(response, stats, ctx, networkDetails);
         };
         origLoad(context, cfg, callbacks);
