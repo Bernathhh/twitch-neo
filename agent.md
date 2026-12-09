@@ -1,0 +1,17 @@
+# agent.md — Workspace Memory & Token-Saving Playbook
+
+> **Canonical auto-loaded rules live in [AGENTS.md](./AGENTS.md)** (loaded automatically by Antigravity without extra token bloat). Keep this file concise and non-duplicative.
+
+## File Map
+| File | Role | How to Read Cheaply |
+| :--- | :--- | :--- |
+| [AGENTS.md](./AGENTS.md) | Always-on rules, invariants, toolchain | Auto-injected (~40 lines) |
+| [spec.md](./spec.md) | Full technical spec: modules, exports, HLS/adblock, keycodes | `grep -n "^##"` -> read needed section |
+| [plan.md](./plan.md) | Milestones, open backlog, real-TV QA checklist | Read full (~65 lines) |
+| [progress.md](./progress.md) | Reverse-chronological change log (newest at top) | Read `StartLine=1, EndLine=45` |
+| [skills.md](./skills.md) | Quick index of project runbooks (`.agents/skills/*`) | Loaded on demand by Antigravity |
+
+## Working Protocol
+1. **Before coding:** Read `progress.md` top + relevant section of `spec.md` + `plan.md`. Inspect only target functions via `grep` + bounded `read_file`.
+2. **During edits:** Preserve `chrome: '53'` syntax compatibility (`hls.js` + vanilla JS), avoid duplicating helpers, run `npm test` after every code change.
+3. **After task / release:** Prepend new entry at top of `progress.md`; update `plan.md` checkboxes and `spec.md` contracts only when behavior/exports change.
