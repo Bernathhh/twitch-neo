@@ -11,6 +11,7 @@ description: >-
 - Keep `AGENTS.md` `<= 55` lines (it is always loaded inline). Put bulky details in `spec.md` or `.agents/skills/`.
 - Always **prepend** to `progress.md` right below the header comment (`<= 5` bullets per entry: `Changed`, `Why`, `Files`, `Verified`).
 - Record only directly observed symbols, commits, byte sizes, and test counts — never guess.
+- Never modify `tests/*` without explicit user permission; ask first before altering tests or `spec.md` contracts.
 
 ## Sync Checklist
 1. `progress.md`: prepend new entry at top with date, version/commit, files touched, test result.

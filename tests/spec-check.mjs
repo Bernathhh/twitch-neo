@@ -126,6 +126,28 @@ check('spec §3-§5: proxy, Hls.js bounds, keycodes, CSS grid containment, and v
   }
 });
 
+// 5. Additional §3/§4 playback, GQL, AdBlock, and Codec specification invariants
+check('spec §3-§4: GQL anon order, AdBlock signifiers, codec normalization, and webOS Hls.js buffer bounds', () => {
+  const gqlSrc = readText('src/api/twitch_gql.js');
+  assert(gqlSrc.includes("['popout', 'embed', 'site']"), 'fetchPlaybackAccessToken must preserve popout -> embed -> site priority');
+  assert(gqlSrc.includes('kimne78kx3ncx6brgo4mv6wki5h1ko'), 'twitch_gql.js must retain public TV/web Client-Id');
+
+  const adblockSrc = readText('src/player/adblock_loader.js');
+  for (const sig of ['stitched-ad', 'EXT-X-CUE-OUT', 'twitch-stitched', 'twitch-maf-ad', 'X-TV-TWITCH-AD-', ',Amazon', '|Amazon']) {
+    assert(adblockSrc.includes(`'${sig}'`), `adblock_loader.js missing required AD_SIGNIFIER ${sig}`);
+  }
+
+  const codecsSrc = readText('src/player/codecs.js');
+  assert(codecsSrc.includes('hvc1.1.6.L150.B0'), 'codecs.js must normalize HEVC to hvc1.1.6.L150.B0');
+  assert(codecsSrc.includes('av01'), 'codecs.js must detect/strip AV1');
+
+  const playerSrc = readText('src/player/tv_player.js');
+  assert(playerSrc.includes('maxBufferLength: 8'), 'tv_player.js must keep maxBufferLength: 8');
+  assert(playerSrc.includes('maxBufferSize: 20 * 1024 * 1024'), 'tv_player.js must keep 20MB buffer cap');
+  assert(playerSrc.includes('backBufferLength: 3'), 'tv_player.js must keep backBufferLength: 3');
+  assert(playerSrc.includes('highBufferWatchdogPeriod: 0'), 'tv_player.js must disable internal SeekTo watchdog nudging');
+});
+
 const failed = checks.filter(c => !c.ok);
 console.log(`\nSpec Summary: ${checks.length - failed.length}/${checks.length} checks passed.`);
 if (failed.length > 0) process.exit(1);

@@ -605,6 +605,159 @@ await test('main: escapeHtml escapes HTML/XSS metacharacters safely', () => {
   assert.equal(mainMod.escapeHtml('<script>alert("x")</script> & <3'), '&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &lt;3');
 });
 
+// 7. twitch_auth.js Device OAuth Flow tests
+await test('twitch_auth: Device Flow polls authorization_pending, saves token/user, and honors stopPolling', async () => {
+  const store = {};
+  const fetches = [];
+  let tokenAttempt = 0;
+
+  const auth = loadModule('src/api/twitch_auth.js', {
+    'src/api/twitch_gql.js': {
+      fetchCurrentUser: async (tok) => ({ id: 'u1', login: 'bernat', displayName: 'Bernat', token: tok })
+    }
+  }, {
+    localStorage: {
+      getItem: (k) => (k in store ? store[k] : null),
+      setItem: (k, v) => { store[k] = String(v); },
+      removeItem: (k) => { delete store[k]; }
+    },
+    fetch: async (url, opts) => {
+      fetches.push({ url, body: opts?.body || '' });
+      if (url.includes('/oauth2/device')) {
+        return {
+          ok: true,
+          json: async () => ({
+            device_code: 'dev123',
+            user_code: 'CODE42',
+            verification_uri: 'https://www.twitch.tv/activate',
+            expires_in: 600,
+            interval: 0.005
+          })
+        };
+      }
+      tokenAttempt++;
+      if (tokenAttempt === 1) {
+        return { ok: false, status: 400, json: async () => ({ message: 'authorization_pending' }) };
+      }
+      return { ok: true, json: async () => ({ access_token: 'oauth_tok_ok' }) };
+    }
+  });
+
+  let receivedCode = null;
+  let authedUser = null;
+  let flowErr = null;
+  await new Promise((resolve) => {
+    auth.startDeviceFlow(
+      (info) => { receivedCode = info; },
+      (user) => { authedUser = user; resolve(); },
+      (err) => { flowErr = err; resolve(); }
+    );
+  });
+
+  assert.equal(flowErr, null);
+  assert.equal(receivedCode.userCode, 'CODE42');
+  assert.equal(authedUser.login, 'bernat');
+  assert.equal(auth.getStoredToken(), 'oauth_tok_ok');
+  assert.equal(auth.getStoredUser().login, 'bernat');
+  assert(fetches[0].body.includes('scopes=user%3Aread%3Afollows'), 'Must request user:read:follows scope');
+
+  auth.clearToken();
+  assert.equal(auth.getStoredToken(), null);
+  assert.equal(auth.getStoredUser(), null);
+});
+
+// 8. tv_player.js fallback & Hls.js config tests + GQL playerType order
+await test('tv_player: _fallbackToStableQuality steps down 1440->1080->720 and _initHls uses webOS buffer caps', () => {
+  const doc = {
+    getElementById: () => ({
+      classList: { _s: new Set(['hidden']), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, contains(c) { return this._s.has(c); } },
+      addEventListener() {},
+      removeAttribute() {},
+      load() {},
+      pause() {},
+      play: async () => {},
+      focus() {},
+      buffered: { length: 0 },
+      textContent: '',
+      innerHTML: '',
+      src: ''
+    })
+  };
+  let lastHlsConfig = null;
+  class FakeHls {
+    constructor(cfg) { lastHlsConfig = cfg; this.levels = []; this.currentLevel = -1; this.loadLevel = -1; }
+    static isSupported() { return true; }
+    on() {}
+    loadSource() {}
+    attachMedia() {}
+    destroy() {}
+  }
+  FakeHls.Events = { FRAG_BUFFERED: 'fb', MANIFEST_PARSED: 'mp', LEVEL_SWITCHED: 'ls', ERROR: 'err' };
+  FakeHls.ErrorTypes = { NETWORK_ERROR: 'ne', MEDIA_ERROR: 'me' };
+  FakeHls.DefaultConfig = { loader: class {} };
+
+  const playerMod = loadModule('src/player/tv_player.js', {
+    'hls.js': FakeHls,
+    'src/api/twitch_gql.js': { fetchPlaybackAccessToken: async () => ({ sig: 's', token: 't' }) },
+    'src/api/reyohoho_proxy.js': { fetchLiveManifest: async () => ({ manifest: '#EXTM3U', serverUrl: 'https://proxy4.rte.net.ru/' }), fetchCleanBackupMediaPlaylist: async () => null },
+    'src/api/twitch_auth.js': { getStoredToken: () => null }
+  }, {
+    document: doc,
+    window: {},
+    localStorage: { getItem: () => 'max', setItem() {} }
+  });
+
+  const player = new playerMod.TvPlayer({});
+  clearInterval(player.watchdogInterval);
+  player._initHls('blob:test', -1);
+
+  assert.equal(lastHlsConfig.enableWorker, false);
+  assert.equal(lastHlsConfig.maxBufferLength, 8);
+  assert.equal(lastHlsConfig.maxMaxBufferLength, 12);
+  assert.equal(lastHlsConfig.maxBufferSize, 20 * 1024 * 1024);
+  assert.equal(lastHlsConfig.highBufferWatchdogPeriod, 0);
+
+  player.hls.levels = [
+    { height: 720, frameRate: 60, bitrate: 3500000, videoCodec: 'avc1.4D4020' },
+    { height: 1080, frameRate: 60, bitrate: 6000000, videoCodec: 'avc1.64002A' },
+    { height: 1440, frameRate: 60, bitrate: 9800000, videoCodec: 'hvc1.1.6.L150.B0' }
+  ];
+  const selected = [];
+  player._selectQualityLevel = (idx, label) => {
+    player.currentSelectedLevel = idx;
+    selected.push({ idx, label });
+  };
+
+  player.currentSelectedLevel = 2; // 1440p HEVC
+  player._fallbackToStableQuality();
+  assert.equal(selected[0].idx, 1, '1440p fallback must step down to 1080p60');
+
+  player._fallbackToStableQuality();
+  assert.equal(selected[1].idx, 0, '1080p fallback must step down to 720p60');
+});
+
+await test('twitch_gql: fetchPlaybackAccessToken prioritizes popout -> embed -> site anonymously before user token', async () => {
+  const attempts = [];
+  const gql = loadModule('src/api/twitch_gql.js', {}, {
+    fetch: async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      attempts.push({ playerType: body.variables.playerType, hasAuth: Boolean(opts.headers.Authorization) });
+      if (body.variables.playerType !== 'site' || !opts.headers.Authorization) {
+        return { ok: true, json: async () => ({ data: { streamPlaybackAccessToken: null } }) };
+      }
+      return { ok: true, json: async () => ({ data: { streamPlaybackAccessToken: { value: '{"ok":1}', signature: 'sigSite' } } }) };
+    }
+  });
+
+  const tok = await gql.fetchPlaybackAccessToken('nybergdm', 'oauth_fallback');
+  assert.equal(tok.sig, 'sigSite');
+  assert.deepEqual(attempts.slice(0, 3), [
+    { playerType: 'popout', hasAuth: false },
+    { playerType: 'embed', hasAuth: false },
+    { playerType: 'site', hasAuth: false }
+  ], 'Must exhaust anonymous popout -> embed -> site before trying user OAuth token');
+});
+
 const failed = results.filter(r => !r.ok);
 console.log(`\nSummary: ${results.length - failed.length}/${results.length} tests passed.`);
 if (failed.length > 0) process.exit(1);

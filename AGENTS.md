@@ -14,7 +14,8 @@ Standalone LG webOS TV (`4.0+`, Chrome `53+`) native Twitch client (`tv.twitch.n
 2. **Preserve 1440p HEVC + Ad-Free 1080p:** Keep direct Twitch CDN media URLs (never proxy video chunks through ReYohoho). Use ReYohoho `usher` when `>1080p`/`HEVC` exists; route `<=1080p` streams cleanly via ad-free `Luminous`/`PerfProd`.
 3. **Never mix HEVC & AVC on webOS MSE:** Crossing `HEVC <-> AVC` requires `_cleanPipelineRestart()` (150ms hardware release). On HEVC ad break, step down cleanly via `_fallbackToStableQuality()`, never splice AVC backup into HEVC `SourceBuffer`.
 4. **Hls.js & CSS performance limits:** Keep `enableWorker: false`, 20 MB / 8–12s buffer bounds, `contain: layout style paint` + `content-visibility: auto` on grids. Transpile target stays `chrome: '53'`.
-5. **Release hygiene & pre-push gate:** Always run `npm test` (runs `spec-check.mjs` against `spec.md` + `run-tests.mjs`) before every commit and push (enforced by `.githooks/pre-push`). Never run `ares-install`. Do not add per-version changelogs to `README.md` (only bump version badge & `.ipk` filename).
+5. **Tests are locked (`tests/*`):** Do **NOT** modify, weaken, or rewrite files in `tests/` without explicit user approval. Run `npm test` (`spec-check.mjs` + `run-tests.mjs`) before every commit and push (enforced by `.githooks/pre-push`). If a test fails because a spec change is intentional, stop and ask the user first.
+6. **Ask first & release hygiene:** Always ask the user whenever requirements, architecture, UX tradeoffs, spec edits, or test changes have any ambiguity. Never run `ares-install`. Do not add per-version changelogs to `README.md` (only bump version badge & `.ipk` filename).
 
 ## Toolchain
 ```sh

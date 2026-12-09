@@ -1,6 +1,6 @@
 # plan.md — Twitch Neo Project Plan
 
-**Current Release:** `v1.0.18` (2026-12-08) • **Tests:** `4 spec checks + 12 unit tests` passing • **Package:** `tv.twitch.neo_1.0.18_all.ipk` (405,080 B)
+**Current Release:** `v1.0.18` (2026-12-08) • **Tests:** `5 spec checks + 15 unit tests` passing (locked baseline) • **Package:** `tv.twitch.neo_1.0.18_all.ipk` (405,080 B)
 
 ## Completed Milestones
 - **v1.0.0 – v1.0.3 (Core Client & TV UI):** Native webOS client (`tv.twitch.neo`), 10-foot UI, Twitch TV Device OAuth, `SpatialNavigation`, `apps.json`, low-latency Hls.js config, clean hardware pipeline restart on `HEVC <-> AVC` (`c6f55b5`, `ce1718d`).
@@ -17,7 +17,7 @@
 ## Planned Backlog (Priority Order)
 1. **Live Proxy Health Probe Script (Low-effort, High-value):** Add optional `npm run probe:streams` script in `tools/` to test `gql` + `proxy4..7` + `luminous` + `perfprod` HTTP status & country headers from CLI before releasing.
 2. **Smart Recovery Back to 1440p after Midroll (Nice-to-have):** Currently an HEVC midroll drops to `1080p AVC` cleanly for stability; explore timed probe (~120s) to notify or optionally restore `1440p` once ad pod ends, only if `Luminous` isn't already preferred.
-3. **Extended Unit Tests:** Cover `twitch_auth.js` device-flow polling states (`authorization_pending`, `slow_down`, `expired_token`) and `TvPlayer` watchdog stall/fatal `MEDIA_ERROR` transitions in `tests/run-tests.mjs`.
+3. **Locked Test Baseline Guardrails:** `tests/*` is frozen (`5` spec checks + `15` unit tests). Expand watchdog/slow_down edge tests only after explicit user approval.
 4. **Channel-Specific Stream Offline/VOD State & UI Polish:** Check edge cases when a live followed channel goes offline mid-browse or search returns empty state.
 
 ## Non-Goals / Guardrails

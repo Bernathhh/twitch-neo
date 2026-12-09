@@ -13,5 +13,6 @@
 
 ## Working Protocol
 1. **Before coding:** Read `progress.md` top + relevant section of `spec.md` + `plan.md`. Inspect only target functions via `grep` + bounded `read_file`.
-2. **During edits:** Preserve `chrome: '53'` syntax compatibility (`hls.js` + vanilla JS), avoid duplicating helpers, and run `npm test` (`spec-check.mjs` + `run-tests.mjs`) before every commit/push (also enforced automatically by `.githooks/pre-push`).
-3. **After task / release:** Prepend new entry at top of `progress.md`; update `plan.md` checkboxes and `spec.md` contracts only when behavior/exports change.
+2. **During edits:** Preserve `chrome: '53'` syntax compatibility (`hls.js` + vanilla JS), avoid duplicating helpers, and **never alter `tests/*` without explicit user permission**. Run `npm test` (`spec-check.mjs` + `run-tests.mjs`) before every commit/push (enforced automatically by `.githooks/pre-push`).
+3. **Ask-First Rule:** Before changing tests, altering `spec.md` contracts, or making non-trivial architecture/UX decisions, stop and ask the user explicitly.
+4. **After task / release:** Prepend new entry at top of `progress.md`; update `plan.md` checkboxes and `spec.md` contracts only when behavior/exports change.

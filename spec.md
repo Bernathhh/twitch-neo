@@ -52,6 +52,6 @@
 - **Nav boundary rules:** Vertical `Up` inside `#main-content` never jumps diagonally into `#sidebar`; horizontal `Left` skips to `#sidebar` cleanly; dialog Back handler restores focus to trigger button.
 
 ## 6. Build & Distribution
-- `npm test`: runs `tests/spec-check.mjs` (`spec.md` compliance + Chrome 53 transpile checks) followed by `tests/run-tests.mjs` (unit tests). Enforced on every push via `.githooks/pre-push`.
+- `npm test`: runs `tests/spec-check.mjs` (`5` `spec.md` contract & Chrome 53 checks) followed by `tests/run-tests.mjs` (`15` unit tests). Enforced on every push via `.githooks/pre-push`. `tests/*` must not be modified without explicit user permission.
 - `npm run release`: `webpack --mode=production` -> `ares-package -n dist` -> `node tools/gen-manifest.cjs twitch.neo.manifest.json`.
 - `apps.json`: Homebrew Channel repo feed (must keep matching `version`, `ipkUrl`, `manifestUrl`, `ipkHash.sha256`, exact `ipkSize` bytes).
