@@ -34,4 +34,4 @@ description: >-
    rm -f /Users/bernat/Desktop/tv.twitch.neo_<PREV>_all.ipk
    cp tv.twitch.neo_X.Y.Z_all.ipk twitch.neo.manifest.json /Users/bernat/Desktop/
    ```
-6. Prepend release summary to `progress.md`, update `plan.md`, commit, `git push origin main`, and run `gh release create vX.Y.Z tv.twitch.neo_X.Y.Z_all.ipk twitch.neo.manifest.json --title "Twitch Neo vX.Y.Z" --notes '...'`.
+6. Prepend release summary to `progress.md`, update `plan.md`, run `npm test`, commit, `git push origin main` (`.githooks/pre-push` auto-verifies `spec-check` + `run-tests`), and run `gh release create vX.Y.Z tv.twitch.neo_X.Y.Z_all.ipk twitch.neo.manifest.json --title "Twitch Neo vX.Y.Z" --notes '...'`.

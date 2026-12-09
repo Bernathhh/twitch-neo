@@ -18,6 +18,7 @@
 | `src/player/tv_player.js` | `STORAGE_KEY_QUALITY`, `getPreferredQuality`, `setPreferredQuality`, `TvPlayer` | Fullscreen player, quality selection & toast, Stats for Nerds, buffer/watchdog recovery, codec-safe pipeline restart |
 | `src/navigation/spatial_nav.js` | `SpatialNavigation` | 2D geometric D-pad nav (`#sidebar`, `.view-section.active`, modals), Back stack (`pushBackHandler`), text-input key preservation |
 | `tools/gen-manifest.cjs` | CLI (`node tools/gen-manifest.cjs <out>`) | Generates `twitch.neo.manifest.json` with IPK filename + SHA-256 |
+| `tests/spec-check.mjs` | Automated `spec.md` contract verifier | Enforces version parity, Section 2 symbol exports, Chrome 53 transpile, & core invariants |
 | `tests/run-tests.mjs` | Node 22 + Babel CJS VM test harness | Unit tests for `codecs`, `adblock_loader`, `twitch_gql`, `reyohoho_proxy`, `tv_player`, `spatial_nav`, `main` |
 
 ## 3. Playback & Two-Layer AdBlock Architecture
@@ -51,6 +52,6 @@
 - **Nav boundary rules:** Vertical `Up` inside `#main-content` never jumps diagonally into `#sidebar`; horizontal `Left` skips to `#sidebar` cleanly; dialog Back handler restores focus to trigger button.
 
 ## 6. Build & Distribution
-- `npm test`: runs `tests/run-tests.mjs` via Babel CJS transform in Node 22.
+- `npm test`: runs `tests/spec-check.mjs` (`spec.md` compliance + Chrome 53 transpile checks) followed by `tests/run-tests.mjs` (unit tests). Enforced on every push via `.githooks/pre-push`.
 - `npm run release`: `webpack --mode=production` -> `ares-package -n dist` -> `node tools/gen-manifest.cjs twitch.neo.manifest.json`.
 - `apps.json`: Homebrew Channel repo feed (must keep matching `version`, `ipkUrl`, `manifestUrl`, `ipkHash.sha256`, exact `ipkSize` bytes).

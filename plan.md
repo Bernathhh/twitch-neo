@@ -1,6 +1,6 @@
 # plan.md — Twitch Neo Project Plan
 
-**Current Release:** `v1.0.18` (2026-12-08) • **Tests:** `12/12` passing • **Package:** `tv.twitch.neo_1.0.18_all.ipk` (405,080 B)
+**Current Release:** `v1.0.18` (2026-12-08) • **Tests:** `4 spec checks + 12 unit tests` passing • **Package:** `tv.twitch.neo_1.0.18_all.ipk` (405,080 B)
 
 ## Completed Milestones
 - **v1.0.0 – v1.0.3 (Core Client & TV UI):** Native webOS client (`tv.twitch.neo`), 10-foot UI, Twitch TV Device OAuth, `SpatialNavigation`, `apps.json`, low-latency Hls.js config, clean hardware pipeline restart on `HEVC <-> AVC` (`c6f55b5`, `ce1718d`).

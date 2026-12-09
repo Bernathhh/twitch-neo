@@ -1,0 +1,17 @@
+#!/usr/bin/env sh
+set -eu
+
+# Ensure working Node 22 binary even when Homebrew /opt/homebrew/bin/node fails dyld simdjson check
+if ! node -v >/dev/null 2>&1; then
+  if [ -x "$HOME/.nvm/versions/node/v22.23.1/bin/node" ]; then
+    export PATH="$HOME/.nvm/versions/node/v22.23.1/bin:$PATH"
+  else
+    NVM_BIN="$(find "$HOME/.nvm/versions/node" -maxdepth 2 -name bin -type d 2>/dev/null | sort -V | tail -n 1 || true)"
+    if [ -n "$NVM_BIN" ]; then
+      export PATH="$NVM_BIN:$PATH"
+    fi
+  fi
+fi
+
+echo "[pre-push] Running spec-check & unit test suite (npm test)..."
+npm test

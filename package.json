@@ -6,7 +6,9 @@
   "scripts": {
     "build": "webpack --mode=production",
     "dev": "webpack serve --mode=development",
-    "test": "node tests/run-tests.mjs",
+    "test": "node tests/spec-check.mjs && node tests/run-tests.mjs",
+    "test:unit": "node tests/run-tests.mjs",
+    "test:spec": "node tests/spec-check.mjs",
     "package": "ares-package -n dist",
     "manifest": "node tools/gen-manifest.cjs twitch.neo.manifest.json",
     "release": "npm run build && npm run package && npm run manifest"

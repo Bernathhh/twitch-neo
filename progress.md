@@ -1,7 +1,13 @@
 # progress.md — Change Log (Reverse Chronological)
 <!-- Prepend new entries directly below this header. Keep each entry <= 5 lines. Agents: read lines 1-45 only unless auditing older releases. -->
 
-## 2026-12-09 — Project Memory & Token-Efficient Docs (docs)
+## 2026-12-09 — Automated Spec Tests & Pre-Push Hook (docs/tests)
+- **Changed:** Added `tests/spec-check.mjs` verifying `spec.md` §1-§6 contracts (version/manifest parity, exported symbols, Chrome 53 Babel compile, AdBlock/MSE/UI/keycode invariants); wired into `npm test` and `.githooks/pre-push`.
+- **Why:** Block pushes automatically whenever code or docs drift from specification.
+- **Files:** `tests/spec-check.mjs`, `.githooks/pre-push`, `package.json`, `AGENTS.md`, `agent.md`, `spec.md`, `plan.md`, `progress.md`, `.agents/skills/webos-release/SKILL.md`.
+- **Verified:** `npm test` (4/4 spec checks + 12/12 unit tests passed) and live `git push` triggered `.githooks/pre-push`.
+
+## 2026-12-09 — Project Memory & Token-Efficient Docs (760f60e)
 - **Changed:** Added `AGENTS.md` (~2.1 KB auto-loaded rules), `agent.md`, `spec.md`, `plan.md`, `progress.md`, `skills.md`, and progressive-disclosure `.agents/skills/*/SKILL.md`.
 - **Why:** Preserve architecture, invariants, and history across sessions with minimal token burn.
 - **Verified:** Docs verified against source & `git log`; `npm test` 12/12 passed.
